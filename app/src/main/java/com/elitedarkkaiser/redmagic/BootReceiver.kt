@@ -60,6 +60,10 @@ open class BootReceiver : BroadcastReceiver() {
         // The boot claim deduplicates one-time setup, not receiver liveness.
         HardwareServiceActions.ensureLightingServices(appContext)
 
+        // Receipt confirms only that the receiver reached the scheduling path.
+        // Hardware writes and recovery run asynchronously and remain unverified.
+        if (event == BootEvent.ROOT_STARTUP && isOrderedBroadcast) resultCode = 202
+
         if (!decision.needsAsyncWork && event != BootEvent.ROOT_STARTUP) return
 
         val pendingResult = goAsync()
