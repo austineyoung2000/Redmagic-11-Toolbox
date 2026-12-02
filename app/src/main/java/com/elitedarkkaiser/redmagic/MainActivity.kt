@@ -187,13 +187,32 @@ class MainActivity : Activity() {
         val needsFirstInstallSetup = !setupCompleted || !permissionSnapshot.success
 
         if (needsFirstInstallSetup) {
-            BootDiagnostics.record(this, "Permission setup opened: completed=$setupCompleted; missing=${permissionSnapshot.missingPermissions.joinToString()}")
-            FirstInstallPermissionsDialog.show(this) {
-                setCachedRootAccessStorage(this, true)
-                launchMainUi()
+            // Accessibility may still be connecting just after unlock.
+            if (setupCompleted && permissionSnapshot.missingPermissions == listOf("Accessibility service")) {
+                BootDiagnostics.record(this, "Accessibility missing at launch; waiting before setup recheck")
+                window.decorView.postDelayed({
+                    if (isFinishing || isDestroyed) return@postDelayed
+                    val refreshed = PermissionBootstrap.inspect(this)
+                    if (refreshed.success) {
+                        BootDiagnostics.record(this, "Accessibility setup recheck passed")
+                        verifyRootAndLaunch()
+                    } else {
+                        showPermissionSetup(refreshed)
+                    }
+                }, 2_000L)
+            } else {
+                showPermissionSetup(permissionSnapshot)
             }
         } else {
             verifyRootAndLaunch()
+        }
+    }
+
+    private fun showPermissionSetup(snapshot: PermissionBootstrapResult) {
+        BootDiagnostics.record(this, "Permission setup opened: completed=${isFirstInstallPermissionsPromptedStorage(this)}; missing=${snapshot.missingPermissions.joinToString()}")
+        FirstInstallPermissionsDialog.show(this) {
+            setCachedRootAccessStorage(this, true)
+            launchMainUi()
         }
     }
 
