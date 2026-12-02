@@ -32,6 +32,9 @@ class AutoPumpService : Service() {
         val applied = HardwareController.setPumpProfile(profile, force = true)
         stateReceipt.recordWrite(before, HardwareController.coolingStamp(false), applied)
         if (applied) lastProfile = profile
+        if (android.os.SystemClock.elapsedRealtime() < 300_000L) {
+            BootDiagnostics.record(this, "Auto pump write profile=$profile acknowledged=$applied; physical state not verified")
+        }
     }
     @Volatile
     private var latestTemperatureF: Float? = null
