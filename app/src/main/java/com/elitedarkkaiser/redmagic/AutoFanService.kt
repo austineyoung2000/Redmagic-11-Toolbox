@@ -37,6 +37,9 @@ class AutoFanService : Service() {
             else HardwareController.setFanLevel(level, force = true)
         stateReceipt.recordWrite(before, HardwareController.coolingStamp(true), applied)
         if (applied) lastAppliedLevel = level
+        if (android.os.SystemClock.elapsedRealtime() < 300_000L) {
+            BootDiagnostics.record(this, "Auto fan write level=$level acknowledged=$applied; physical state not verified")
+        }
     }
     @Volatile
     private var latestTemperatureF: Float? = null
