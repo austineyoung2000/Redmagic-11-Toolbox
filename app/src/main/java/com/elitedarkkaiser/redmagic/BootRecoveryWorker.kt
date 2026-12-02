@@ -20,9 +20,10 @@ class BootRecoveryWorker(context: Context, params: WorkerParameters) : Worker(co
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             return am.getRunningServices(100).any { it.service.className == type.name && it.started }
         }
-        if (runAttemptCount == 0) RootAvailability.check(ctx)
+        val rootAvailable = RootAvailability.check(ctx)
+        BootDiagnostics.record(ctx, "Boot recovery attempt=${runAttemptCount + 1} root=$rootAvailable")
         NotificationLightingService.ensureConnected(ctx)
-        var missing = !BootCoolingRestore.restore(ctx)
+        var missing = !rootAvailable || !BootCoolingRestore.restore(ctx)
         fun ensure(name: String, type: Class<*>, enabled: Boolean, start: () -> Unit) {
             if (!enabled || running(type)) return
             missing = true
@@ -35,8 +36,9 @@ class BootRecoveryWorker(context: Context, params: WorkerParameters) : Worker(co
         ensure("slider", SliderDualAppService::class.java, SliderDualAppStorage.read(ctx).enabled) { HardwareServiceActions.startSliderDualApp(ctx) }
         ensure("RGB Studio", RgbCycleService::class.java, RgbStudioStorage.isEnabled(ctx)) { HardwareServiceActions.startRgbCycle(ctx) }
         ensure("call lighting", CallLightingService::class.java, CallLightingState.isEnabled(ctx)) { HardwareServiceActions.startCallLighting(ctx) }
-        if (GameplayRuntimeService.isAccessibilityConfigured(ctx)) {
-            ensure("gameplay", GameplayRuntimeService::class.java, true) { GameplayRuntimeService.ensureRunning(ctx) }
+        if (GameplayRuntimeService.isAccessibilityConfigured(ctx) && !GameplayRuntimeService.diagnosticRunning()) {
+            missing = true
+            BootDiagnostics.request(ctx, "Boot recovery gameplay") { GameplayRuntimeService.ensureRunning(ctx) }
         }
         val triggers = readTriggerPrefsSnapshot(ctx).triggersAutoStart && !triggersDisabledUntilRestartStorage(ctx)
         ensure("triggers", TriggerRootService::class.java, triggers) {
