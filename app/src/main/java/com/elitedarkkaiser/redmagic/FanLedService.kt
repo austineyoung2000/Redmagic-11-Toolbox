@@ -227,7 +227,7 @@ class FanLedService : Service() {
             shoulderColor
         ).joinToString("|")
 
-        ModeTransitionCoordinator.applyLedProfile(
+        val applied = ModeTransitionCoordinator.applyLedProfile(
             context = this,
             owner = LedOwner.NORMAL,
             signature = signature
@@ -279,6 +279,9 @@ class FanLedService : Service() {
             }
         }
 
+        if (android.os.SystemClock.elapsedRealtime() < 300_000L) {
+            BootDiagnostics.record(this, "Normal lighting apply: acknowledged=$applied (false may also mean skipped); optical state not verified")
+        }
         if (
             fanEnabled ||
             logoEnabled ||
