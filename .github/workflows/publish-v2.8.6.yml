@@ -1,0 +1,53 @@
+name: Publish v2.8.6 from production CI
+
+on:
+  push:
+    branches:
+      - release/v2.8.6
+    paths:
+      - '.github/workflows/publish-v2.8.6.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publish-v2.8.6
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/release/v2.8.6'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: '14f8e29d2b82d0c5931469fe762bdacd8eb7265e'
+      SOURCE_BRANCH: 'sixteen'
+      SOURCE_RUN: '50827905202'
+      TAG: 'v2.8.6'
+    steps:
+      - name: Check out exact merged production commit
+        uses: actions/checkout@v4
+        with:
+          ref: '14f8e29d2b82d0c5931469fe762bdacd8eb7265e'
+          persist-credentials: false
+
+      - name: Verify production CI and publish exact version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          gh run watch "$SOURCE_RUN" --exit-status --interval 10
+          test "$(gh run view "$SOURCE_RUN" --json headSha --jq .headSha)" = "$SOURCE_SHA"
+          test "$(gh run view "$SOURCE_RUN" --json headBranch --jq .headBranch)" = "$SOURCE_BRANCH"
+          test "$(gh run view "$SOURCE_RUN" --json conclusion --jq .conclusion)" = success
+          gh run download "$SOURCE_RUN" --name 'redmagic-signed-release-apk' --dir release-assets
+          test -s "release-assets/app-release.apk"
+          unzip -tq "release-assets/app-release.apk" > /dev/null
+          assets=("release-assets/app-release.apk")
+          # Refuse to overwrite or repoint any existing version tag or release.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SOURCE_SHA" > /dev/null
+          gh release create "$TAG" --verify-tag --title 'Redmagic 11 Toolbox v2.8.6' --notes-file RELEASE_NOTES.md --latest "${assets[@]}"
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets,url
