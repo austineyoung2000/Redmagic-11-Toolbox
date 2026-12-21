@@ -58,6 +58,7 @@ class GameplayRuntimeService : Service() {
      * the newest queued transition instead.
      */
     private val nativeTgkGeneration = AtomicLong(0L)
+    private val pendingNativeApply = AtomicLong(0L)
 
     @Volatile
     private var nativeHealthCheckInFlight = false
@@ -606,6 +607,7 @@ class GameplayRuntimeService : Service() {
 
         val generation =
             nativeTgkGeneration.incrementAndGet()
+        pendingNativeApply.set(generation)
         lastNativeHealthCheckAt = SystemClock.elapsedRealtime()
 
         android.util.Log.i(
@@ -617,6 +619,7 @@ class GameplayRuntimeService : Service() {
 
         runCatching {
             nativeTgkExecutor.submit nativeApply@{
+                try {
                 if (
                     nativeTgkGeneration.get() != generation ||
                     !NativeTgkRuntimeState.matches(
@@ -668,8 +671,12 @@ class GameplayRuntimeService : Service() {
                         TriggerBridgeFeedback.hide()
                     }
                 }
+                } finally {
+                    pendingNativeApply.compareAndSet(generation, 0L)
+                }
             }
         }.onFailure {
+            pendingNativeApply.compareAndSet(generation, 0L)
             NativeTgkRuntimeState.clearIfMatches(
                 packageName,
                 orientation
@@ -717,7 +724,8 @@ class GameplayRuntimeService : Service() {
     }
 
     private fun isNativeHealthCheckDue(): Boolean {
-        return !nativeHealthCheckInFlight &&
+        return (DeviceCompatibility.isStockRedmagicFirmware() || !customApplyPending()) &&
+            !nativeHealthCheckInFlight &&
             SystemClock.elapsedRealtime() -
             lastNativeHealthCheckAt >=
             NATIVE_HEALTH_CHECK_INTERVAL_MS
@@ -789,6 +797,11 @@ class GameplayRuntimeService : Service() {
         }
     }
 
+    private fun customApplyPending(): Boolean {
+        val pending = pendingNativeApply.get()
+        return pending != 0L && pending == nativeTgkGeneration.get()
+    }
+
     private fun overlayNeedsRecovery(
         packageName: String,
         orientation: NativeTgkOrientation
@@ -799,6 +812,7 @@ class GameplayRuntimeService : Service() {
          * Treat detached windows as a broken foreground session so the
          * normal apply path restores the views and verifies the mapping.
          */
+        if (!DeviceCompatibility.isStockRedmagicFirmware() && customApplyPending()) return false
         return NativeTgkCoordinator.expectsGameplayOverlay(
             this,
             packageName,

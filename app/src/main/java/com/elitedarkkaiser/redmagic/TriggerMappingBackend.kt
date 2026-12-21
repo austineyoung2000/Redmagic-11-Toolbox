@@ -60,11 +60,10 @@ object TriggerMappingBackend {
     ): NativeTgkApplyResult {
         val forceModule = forceModuleForTesting()
 
-        val preferModule = profile.hapticsEnabled && !DeviceCompatibility.isStockRedmagicFirmware() && moduleInstalled()
+        val preferModule = !DeviceCompatibility.isStockRedmagicFirmware() && moduleInstalled()
         if (preferModule) {
-            // A custom-ROM profile requesting haptics has a verified bridge path.
-            // Skip the unnecessary native read, but still release any native ownership.
-            runCatching { NativeTgkBridge.disable(context) }
+            // On custom ROMs, the module is the verified input backend regardless
+            // of haptics. Do not issue stock-only vendor Binder transactions.
             return TriggerBridgeModule.apply(context, profile)
         }
 
@@ -119,7 +118,8 @@ object TriggerMappingBackend {
         context: Context,
         activeBackend: String? = NativeTgkRuntimeState.activeBackend()
     ): NativeTgkApplyResult {
-        if (activeBackend == MODULE_BACKEND) {
+        if (activeBackend == MODULE_BACKEND ||
+            (!DeviceCompatibility.isStockRedmagicFirmware() && moduleInstalled())) {
             return TriggerBridgeModule.readState()
         }
 
@@ -132,6 +132,9 @@ object TriggerMappingBackend {
     }
 
     fun disable(context: Context): NativeTgkApplyResult {
+        if (!DeviceCompatibility.isStockRedmagicFirmware()) {
+            TriggerBridgeModule.disableIfInstalled()?.let { return it }
+        }
         val native = NativeTgkBridge.disable(context)
         val module = TriggerBridgeModule.disableIfInstalled()
 
@@ -201,9 +204,28 @@ private object TriggerBridgeModule {
                 printf '%s' '$encoded' |
                     base64 -d > "${'$'}temporary" || return 1
                 chmod 0600 "${'$'}temporary" || return 1
-                mv -f "${'$'}temporary" '$CONFIG_PATH' || return 1
-                sh "${'$'}control" reload >/dev/null || return 1
-                sh "${'$'}control" on >/dev/null || return 1
+                if cmp -s "${'$'}temporary" '$CONFIG_PATH'; then
+                    rm -f "${'$'}temporary"
+                else
+                    # Stop the previous mapping before replacing coordinates.
+                    # Never signal reload and on in immediate succession.
+                    sh "${'$'}control" off >/dev/null || return 1
+                    i=0
+                    while [ "${'$'}i" -lt 20 ]; do
+                        found=0
+                        for n in /sys/class/input/event*/device/name; do
+                            [ "${'$'}(cat "${'$'}n" 2>/dev/null)" = redmagic_trigger_bridge ] && found=1
+                        done
+                        [ "${'$'}found" = 0 ] && break
+                        i=${'$'}((i + 1))
+                        sleep 0.2
+                    done
+                    [ "${'$'}found" = 0 ] || return 1
+                    mv -f "${'$'}temporary" '$CONFIG_PATH' || return 1
+                fi
+                # Already-running identical mappings must not be reloaded.
+                [ "${'$'}(sh "${'$'}control" status)" = active ] ||
+                    sh "${'$'}control" on >/dev/null || return 1
                 i=0
                 while [ "${'$'}i" -lt 20 ]; do
                     pid="${'$'}(cat '$PID_PATH' 2>/dev/null)"
@@ -300,8 +322,22 @@ private object TriggerBridgeModule {
         }
 
         val disabled = RootShell.exec(
-            "sh '$CONTROL_PATH' off >/dev/null && " +
-                "[ \"\$(sh '$CONTROL_PATH' status)\" = inactive ]"
+            """
+            sh '$CONTROL_PATH' off >/dev/null || exit 1
+            i=0
+            while [ "${'$'}i" -lt 20 ]; do
+                found=0
+                for n in /sys/class/input/event*/device/name; do
+                    [ "${'$'}(cat "${'$'}n" 2>/dev/null)" = redmagic_trigger_bridge ] && found=1
+                done
+                if [ "${'$'}found" = 0 ] && [ "${'$'}(sh '$CONTROL_PATH' status)" = inactive ]; then
+                    exit 0
+                fi
+                i=${'$'}((i + 1))
+                sleep 0.2
+            done
+            exit 1
+            """.trimIndent()
         )
 
         return NativeTgkApplyResult(
