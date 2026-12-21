@@ -245,7 +245,7 @@ class TriggerRootService : Service() {
     }
 
     private fun performInitialAction(action: String) {
-        if (action != "NONE") {
+        if (TriggerInputPolicy.shouldPulse(DeviceCompatibility.isStockRedmagicFirmware(), action)) {
             HapticFeedback.pulse(
                 this,
                 HapticFeedback.Event.TRIGGER
@@ -678,6 +678,7 @@ class TriggerRootService : Service() {
                 process = startedProcess
                 readerProcesses[prefKey] = startedProcess
 
+                val stock = DeviceCompatibility.isStockRedmagicFirmware()
                 startedProcess.inputStream.bufferedReader().use { reader ->
                     while (running) {
                         val line = reader.readLine() ?: break
@@ -687,13 +688,14 @@ class TriggerRootService : Service() {
                             "raw device=$device key=$prefKey line=$line"
                         )
 
-                        if (isDownLine(line)) {
+                        val edge = if (stock) null else TriggerInputPolicy.edge(line, prefKey == "left_trigger")
+                        if (if (stock) isDownLine(line) else edge == TriggerInputPolicy.Edge.DOWN) {
                             if (prefKey == "left_trigger") {
                                 handleLeftDown(device, line)
                             } else {
                                 handleRightDown(device, line)
                             }
-                        } else if (isUpLine(line)) {
+                        } else if (if (stock) isUpLine(line) else edge == TriggerInputPolicy.Edge.UP) {
                             handleUp(prefKey, device, line)
                         }
                     }

@@ -38,7 +38,7 @@ object TriggerMappingBackend {
     fun moduleInstalled(): Boolean {
         return RootShell.exec(
             "prop='${TriggerBridgeModule.MODULE_PROP_PATH}'; " +
-                "[ -x '${TriggerBridgeModule.CONTROL_PATH}' ] && " +
+                "[ -r '${TriggerBridgeModule.CONTROL_PATH}' ] && " +
                 "[ -x '${TriggerBridgeModule.DAEMON_PATH}' ] && " +
                 "grep -qx 'id=redmagic_trigger_bridge' " +
                 "\"\$prop\" && " +
@@ -58,11 +58,18 @@ object TriggerMappingBackend {
         displayWidth: Int,
         displayHeight: Int
     ): NativeTgkApplyResult {
-        val nativeProbe = NativeTgkBridge.readState(context)
         val forceModule = forceModuleForTesting()
 
         val preferModule = profile.hapticsEnabled && !DeviceCompatibility.isStockRedmagicFirmware() && moduleInstalled()
-        if (!forceModule && !preferModule && nativeProbe.success) {
+        if (preferModule) {
+            // A custom-ROM profile requesting haptics has a verified bridge path.
+            // Skip the unnecessary native read, but still release any native ownership.
+            runCatching { NativeTgkBridge.disable(context) }
+            return TriggerBridgeModule.apply(context, profile)
+        }
+
+        val nativeProbe = NativeTgkBridge.readState(context)
+        if (!forceModule && nativeProbe.success) {
             TriggerBridgeModule.disableIfInstalled()
 
             val nativeResult = NativeTgkBridge.applyMapping(
@@ -169,7 +176,7 @@ private object TriggerBridgeModule {
 
     private fun present(): Boolean {
         return RootShell.exec(
-            "[ -x '$CONTROL_PATH' ] && " +
+            "[ -r '$CONTROL_PATH' ] && " +
                 "grep -qx 'id=redmagic_trigger_bridge' " +
                 "'$MODULE_PROP_PATH'"
         )
@@ -195,13 +202,23 @@ private object TriggerBridgeModule {
                     base64 -d > "${'$'}temporary" || return 1
                 chmod 0600 "${'$'}temporary" || return 1
                 mv -f "${'$'}temporary" '$CONFIG_PATH' || return 1
-                "${'$'}control" reload >/dev/null || return 1
-                "${'$'}control" on >/dev/null || return 1
-                sleep 1
-                pid="${'$'}(cat '$PID_PATH' 2>/dev/null)"
-                [ -n "${'$'}pid" ] &&
-                    kill -0 "${'$'}pid" 2>/dev/null &&
-                    [ "${'$'}("${'$'}control" status)" = active ]
+                sh "${'$'}control" reload >/dev/null || return 1
+                sh "${'$'}control" on >/dev/null || return 1
+                i=0
+                while [ "${'$'}i" -lt 20 ]; do
+                    pid="${'$'}(cat '$PID_PATH' 2>/dev/null)"
+                    if [ -n "${'$'}pid" ] &&
+                        kill -0 "${'$'}pid" 2>/dev/null &&
+                        [ "${'$'}(sh "${'$'}control" status)" = active ]; then
+                        for n in /sys/class/input/event*/device/name; do
+                            [ "${'$'}(cat "${'$'}n" 2>/dev/null)" = redmagic_trigger_bridge ] && return 0
+                        done
+                    fi
+                    i=${'$'}((i + 1))
+                    sleep 0.2
+                done
+                sh "${'$'}control" off >/dev/null
+                return 1
             }
             redmagic_apply_trigger_bridge
             redmagic_status="${'$'}?"
@@ -215,7 +232,7 @@ private object TriggerBridgeModule {
                 success = false,
                 backend = TriggerMappingBackend.MODULE_BACKEND,
                 state = null,
-                message = "Trigger Bridge activation failed"
+                message = "Trigger Bridge activation failed (virtual input not confirmed or root command failed): ${RootShell.status()}"
             )
         }
 
@@ -237,10 +254,13 @@ private object TriggerBridgeModule {
         val output = RootShell.execForOutput(
             "control='$CONTROL_PATH'; " +
                 "pid=\$(cat '$PID_PATH' 2>/dev/null); " +
-                "state=\$(\"\$control\" status 2>/dev/null); " +
+                "state=\$(sh \"\$control\" status 2>/dev/null); " +
                 "if [ -n \"\$pid\" ] && " +
                 "kill -0 \"\$pid\" 2>/dev/null; then " +
-                "printf '%s' \"\$state\"; else exit 1; fi"
+                "if [ \"\$state\" = active ]; then " +
+                "for n in /sys/class/input/event*/device/name; do " +
+                "if [ \"\$(cat \"\$n\" 2>/dev/null)\" = redmagic_trigger_bridge ]; then printf active; exit 0; fi; done; " +
+                "printf inactive; else printf '%s' \"\$state\"; fi; else exit 1; fi"
         )?.trim()
 
         if (output == null) {
@@ -280,8 +300,8 @@ private object TriggerBridgeModule {
         }
 
         val disabled = RootShell.exec(
-            "'$CONTROL_PATH' off >/dev/null && " +
-                "[ \"\$('$CONTROL_PATH' status)\" = inactive ]"
+            "sh '$CONTROL_PATH' off >/dev/null && " +
+                "[ \"\$(sh '$CONTROL_PATH' status)\" = inactive ]"
         )
 
         return NativeTgkApplyResult(

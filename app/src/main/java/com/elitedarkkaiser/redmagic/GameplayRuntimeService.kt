@@ -760,7 +760,9 @@ class GameplayRuntimeService : Service() {
                         liveState.success &&
                             liveState.state?.mappingEnabled() == true
 
-                    if (!mappingEnabled && liveState.success) {
+                    if (!mappingEnabled && (liveState.success ||
+                        (!DeviceCompatibility.isStockRedmagicFirmware() &&
+                            NativeTgkRuntimeState.activeBackend() == TriggerMappingBackend.MODULE_BACKEND))) {
                         foregroundHandler.post {
                             if (
                                 nativeTgkGeneration.get() ==
