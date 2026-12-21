@@ -54,6 +54,15 @@ internal class GameplaySpaceOverlay(
     private var drawerContent: LinearLayout? = null
     private var currentPage = Page.PERFORMANCE
     private var currentTemperatureC: Float? = null
+    private var triggerStatusView: TextView? = null
+    private val triggerStatusRefresh = object : Runnable {
+        override fun run() {
+            triggerStatusView?.text = triggerStatusLines().joinToString("\n")
+            if (drawerRoot != null && currentPage == Page.TRIGGERS) {
+                mainHandler.postDelayed(this, 500L)
+            }
+        }
+    }
     private var temperatureSubscription:
         DeviceTemperatureMonitor.Subscription? = null
 
@@ -338,6 +347,8 @@ internal class GameplaySpaceOverlay(
     }
 
     private fun hideDrawer() {
+        mainHandler.removeCallbacks(triggerStatusRefresh)
+        triggerStatusView = null
         temperatureSubscription?.close()
         temperatureSubscription = null
         currentTemperatureC = null
@@ -352,6 +363,8 @@ internal class GameplaySpaceOverlay(
 
     private fun renderCurrentPage() {
         val content = drawerContent ?: return
+        mainHandler.removeCallbacks(triggerStatusRefresh)
+        triggerStatusView = null
         content.removeAllViews()
         content.addView(sectionHeading(currentPage.title))
 
@@ -402,13 +415,25 @@ internal class GameplaySpaceOverlay(
         ))
     }
 
-    private fun renderTriggers(content: LinearLayout) {
-        val status = statusCard(listOf(
+    private fun triggerStatusLines(): List<String> {
+        val backend = NativeTgkRuntimeState.activeBackend()
+        val state = when {
+            !NativeTgkRuntimeState.matches(profile.packageName, orientation) -> "Mapping inactive; waiting for backend"
+            backend == null -> "Mapping starting / retrying"
+            else -> "$backend mapping active"
+        }
+        return listOf(
             "L  ${behaviorLabel(profile.effectiveLeftBehavior(), profile.effectiveLeftRapidFireCount())}",
             "R  ${behaviorLabel(profile.effectiveRightBehavior(), profile.effectiveRightRapidFireCount())}",
             "LAYOUT  ${orientationLabel().uppercase()}",
-            "${NativeTgkRuntimeState.activeBackend() ?: "Trigger backend unavailable"} mapping active"
-        ))
+            state
+        )
+    }
+
+    private fun renderTriggers(content: LinearLayout) {
+        val status = statusCard(triggerStatusLines())
+        triggerStatusView = status
+        mainHandler.postDelayed(triggerStatusRefresh, 500L)
         renderDashboard(content, status, listOf(
             actionRow(
                 "EDIT L/R TARGETS",

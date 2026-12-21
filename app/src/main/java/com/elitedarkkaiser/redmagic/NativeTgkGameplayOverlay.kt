@@ -43,6 +43,10 @@ object NativeTgkGameplayOverlay {
     @Volatile
     private var ownerOrientation: NativeTgkOrientation? = null
 
+    // Main-thread-only snapshot for preserving an already-attached custom-ROM GS session.
+    private var ownerProfile: NativeTgkProfile? = null
+    private var ownerSize: Pair<Int, Int>? = null
+
     internal fun diagnosticStatus(): String =
         "owner=$ownerPackageName; orientation=$ownerOrientation; targetsAttached=${overlayRoot?.isAttachedToWindow == true}; gsAttached=${gameSpaceOverlay?.isAttached() == true}"
 
@@ -76,6 +80,13 @@ object NativeTgkGameplayOverlay {
                     return@runCatching
                 }
 
+                val customRom = !DeviceCompatibility.isStockRedmagicFirmware()
+                if (customRom && ownerProfile == profile &&
+                    ownerSize == (displayWidth to displayHeight) &&
+                    isVisibleFor(profile.packageName, orientation) &&
+                    Settings.canDrawOverlays(appContext)) {
+                    return@runCatching
+                }
                 hideOnMainThread()
 
                 if (
@@ -132,6 +143,12 @@ object NativeTgkGameplayOverlay {
                     PixelFormat.TRANSLUCENT
                 ).apply {
                     gravity = Gravity.TOP or Gravity.START
+                    if (customRom) {
+                        // Android uses the window's alpha, not the transparency
+                        // of its child views, when deciding whether to block touches.
+                        alpha = if (profile.showSavedTargets)
+                            TouchOverlayOpacityPolicy.customWindowAlpha(appContext) else 0f
+                    }
 
                     if (
                         android.os.Build.VERSION.SDK_INT >=
@@ -165,6 +182,8 @@ object NativeTgkGameplayOverlay {
                             gameSpaceOverlay = gameSpace
                             ownerPackageName = profile.packageName
                             ownerOrientation = orientation
+                            ownerProfile = profile
+                            ownerSize = displayWidth to displayHeight
                         } else {
                             hideOnMainThread()
                         }
@@ -209,6 +228,8 @@ object NativeTgkGameplayOverlay {
         windowManager = null
         ownerPackageName = null
         ownerOrientation = null
+        ownerProfile = null
+        ownerSize = null
 
         if (root != null && manager != null) {
             runCatching {

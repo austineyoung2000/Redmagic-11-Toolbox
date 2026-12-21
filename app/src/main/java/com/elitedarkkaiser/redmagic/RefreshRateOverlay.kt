@@ -199,6 +199,9 @@ object RefreshRateOverlay {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            if (!DeviceCompatibility.isStockRedmagicFirmware()) {
+                alpha = TouchOverlayOpacityPolicy.customWindowAlpha(context)
+            }
             x = 0
             y = dp(context, 12)
         }

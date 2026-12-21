@@ -223,7 +223,9 @@ object NativeTgkCoordinator {
                     "for $packageName using ${result.backend}"
             )
         } else {
-            NativeTgkGameplayOverlay.hide()
+            // On custom ROMs retain GS controls and show the actual failed
+            // state, rather than tearing down the UI on every retry.
+            if (DeviceCompatibility.isStockRedmagicFirmware()) NativeTgkGameplayOverlay.hide()
 
             android.util.Log.e(
                 TAG,

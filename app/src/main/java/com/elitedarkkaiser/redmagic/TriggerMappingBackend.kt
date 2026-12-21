@@ -58,15 +58,17 @@ object TriggerMappingBackend {
         displayWidth: Int,
         displayHeight: Int
     ): NativeTgkApplyResult {
-        val forceModule = forceModuleForTesting()
-
-        val preferModule = !DeviceCompatibility.isStockRedmagicFirmware() && moduleInstalled()
-        if (preferModule) {
-            // On custom ROMs, the module is the verified input backend regardless
-            // of haptics. Do not issue stock-only vendor Binder transactions.
+        if (!DeviceCompatibility.isStockRedmagicFirmware()) {
+            // Never fall through to stock-only Binder transactions just because
+            // a custom ROM's root probe temporarily failed.
+            if (!moduleInstalled()) return NativeTgkApplyResult(
+                success = false, backend = MODULE_BACKEND, state = null,
+                message = "Trigger Bridge not verified: ${RootShell.status()}"
+            )
             return TriggerBridgeModule.apply(context, profile)
         }
 
+        val forceModule = forceModuleForTesting()
         val nativeProbe = NativeTgkBridge.readState(context)
         if (!forceModule && nativeProbe.success) {
             TriggerBridgeModule.disableIfInstalled()
@@ -118,8 +120,7 @@ object TriggerMappingBackend {
         context: Context,
         activeBackend: String? = NativeTgkRuntimeState.activeBackend()
     ): NativeTgkApplyResult {
-        if (activeBackend == MODULE_BACKEND ||
-            (!DeviceCompatibility.isStockRedmagicFirmware() && moduleInstalled())) {
+        if (activeBackend == MODULE_BACKEND || !DeviceCompatibility.isStockRedmagicFirmware()) {
             return TriggerBridgeModule.readState()
         }
 
@@ -133,7 +134,10 @@ object TriggerMappingBackend {
 
     fun disable(context: Context): NativeTgkApplyResult {
         if (!DeviceCompatibility.isStockRedmagicFirmware()) {
-            TriggerBridgeModule.disableIfInstalled()?.let { return it }
+            return TriggerBridgeModule.disableIfInstalled() ?: NativeTgkApplyResult(
+                success = false, backend = MODULE_BACKEND, state = null,
+                message = "Trigger Bridge not verified for cleanup: ${RootShell.status()}"
+            )
         }
         val native = NativeTgkBridge.disable(context)
         val module = TriggerBridgeModule.disableIfInstalled()

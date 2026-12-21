@@ -32,7 +32,8 @@ object TriggerBridgeFeedback {
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
                 // Below Android's maximum obscuring opacity for touch-through windows.
-                alpha = 0.5f
+                alpha = if (DeviceCompatibility.isStockRedmagicFirmware()) 0.5f
+                    else TouchOverlayOpacityPolicy.customWindowAlpha(context)
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
             if (runCatching { wm.addView(glow, params) }.isFailure) return@post
