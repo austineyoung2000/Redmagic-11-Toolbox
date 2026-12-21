@@ -243,6 +243,13 @@ object DeviceCapabilityScanner {
             )
             append("\nPump: ").append(if (pumpAvailable) "available" else "missing")
             append("\nLED: ").append(if (ledAvailable) "available" else "missing")
+            if (identity.supported) {
+                val nodes = output("for n in effect cfg rgb reg fw brightness; do " +
+                    "p=/sys/class/leds/aw22xxx_led/\$n; " +
+                    "if [ -w \"\$p\" ]; then echo \"\$n:write\"; " +
+                    "elif [ -e \"\$p\" ]; then echo \"\$n:present\"; else echo \"\$n:missing\"; fi; done")
+                append("\nAW22xxx root probe: ").append(nodes.replace('\n', ' ').ifBlank { "unavailable" })
+            }
             append("\nTriggers: ").append(if (triggersAvailable) "available" else "missing")
             append("\nSlider: ").append(if (sliderAvailable) "available" else "unknown/missing")
             append("\nStock REDMAGIC firmware: ").append(

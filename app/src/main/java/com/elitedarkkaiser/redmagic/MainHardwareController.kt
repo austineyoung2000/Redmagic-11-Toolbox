@@ -82,7 +82,12 @@ internal class MainHardwareController(
             },
             testHapticStrength = { strength ->
                 runBackground {
-                    HapticFeedback.testPulse(strength)
+                    val ok = HapticFeedback.testPulse(strength)
+                    activity.runOnUiThread {
+                        android.widget.Toast.makeText(activity,
+                            if (ok) HapticFeedback.status() else "Haptic test failed; check diagnostics",
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
             },
             loadMasterProfiles = { onComplete ->

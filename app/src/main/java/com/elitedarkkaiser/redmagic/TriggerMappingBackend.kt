@@ -61,7 +61,8 @@ object TriggerMappingBackend {
         val nativeProbe = NativeTgkBridge.readState(context)
         val forceModule = forceModuleForTesting()
 
-        if (!forceModule && nativeProbe.success) {
+        val preferModule = profile.hapticsEnabled && !DeviceCompatibility.isStockRedmagicFirmware() && moduleInstalled()
+        if (!forceModule && !preferModule && nativeProbe.success) {
             TriggerBridgeModule.disableIfInstalled()
 
             val nativeResult = NativeTgkBridge.applyMapping(

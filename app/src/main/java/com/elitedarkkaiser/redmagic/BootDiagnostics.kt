@@ -51,6 +51,7 @@ internal object BootDiagnostics {
         appendLine("Native TGK: package=${NativeTgkRuntimeState.activePackage()}; backend=${NativeTgkRuntimeState.activeBackend()}")
         appendLine("Gameplay overlay windows: ${NativeTgkGameplayOverlay.diagnosticStatus()}")
         appendLine("LED owner: ${LedOwnership.current(context)}")
+        appendLine("Haptic test: ${HapticFeedback.status()}")
         appendLine("Shared root channel: ${RootShell.status()}")
         appendLine("Root availability: ${RootAvailability.status(context)}")
         appendLine("Hardware telemetry: ${HardwareTelemetry.retryStatus()}")

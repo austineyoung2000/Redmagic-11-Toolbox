@@ -277,7 +277,9 @@ internal object HardwarePerformanceSections {
             }
             summary.text =
                 "Current strength: ${selected.label}. " +
-                    "Feedback is event-driven; no polling is used."
+                    (if (com.elitedarkkaiser.redmagic.DeviceCompatibility.isStockRedmagicFirmware())
+                        "Feedback is event-driven; no polling is used."
+                    else "Custom ROM: strength adjusts duration; current driver gain is retained.")
         }
 
         val strengthRow = LinearLayout(activity).apply {

@@ -20,6 +20,7 @@ internal object LightingRootExecutor {
     private var recovered = false
     private var lastQuarantineRecoveryAt = -5_000L
     @Volatile private var rootVerified = false
+    @Volatile private var lastDriverResult = "not attempted"
     private class Session(val process: Process, val oneShot: Boolean = false) {
         val input = process.inputStream.bufferedReader()
         val output = process.outputStream.bufferedWriter()
@@ -73,7 +74,7 @@ internal object LightingRootExecutor {
     }
 
     fun status(): String = if (quarantined) "quarantined: writer cancellation not acknowledged"
-        else "verifiedRoot=$rootVerified; bounded LED channel; command limit=${COMMAND_LIMIT_MS}ms"
+        else "verifiedRoot=$rootVerified; bounded LED channel; command limit=${COMMAND_LIMIT_MS}ms; last=$lastDriverResult"
 
     fun exec(command: String): Boolean = execute(command).succeeded
     fun output(command: String): String? = execute(command).takeIf { it.succeeded }?.output?.trim()
@@ -116,6 +117,9 @@ internal object LightingRootExecutor {
         }
         try {
             val result = task.get(COMMAND_LIMIT_MS, TimeUnit.MILLISECONDS)
+            lastDriverResult = if (result.succeeded) "command acknowledged"
+                else "command failed: " + result.output.trim().take(200).ifBlank { "no driver output" }
+            if (!result.succeeded) Log.w(TAG, lastDriverResult)
             registry.delete()
             revoked.delete()
             if (active.oneShot) {

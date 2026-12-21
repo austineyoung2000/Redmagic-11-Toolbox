@@ -305,7 +305,10 @@ object HardwareController {
             if (LedBrightness.decode(effectName) == null) return LedWriteReceipt.record(false)
             LedBrightness.encode(LedBrightness.level(effectName), normalizedEffect)
         } else normalizedEffect
-        val replay = LedBrightness.command(name, selection, normalizedColor)
+        val simpleCustomPreset = !DeviceCompatibility.isStockRedmagicFirmware() &&
+            LedBrightness.level(selection) == 255 && !base.startsWith("split:") &&
+            !selection.startsWith("areas:")
+        val replay = if (simpleCustomPreset) null else LedBrightness.command(name, selection, normalizedColor)
         if (replay == null && (LedBrightness.level(selection) != 255 || base.startsWith("split:") || effectName.startsWith("areas:"))) return LedWriteReceipt.record(false)
         val stock = "echo ${buildUnifiedLedEffectValue(zone, normalizedEffect, normalizedColor)} > $LED_EFFECT; echo 1 > $LED_CFG"
         val command = (if (zone.enableFanFirst) "echo 1 > $FAN_ENABLE;\n" else "") + (replay ?: stock)

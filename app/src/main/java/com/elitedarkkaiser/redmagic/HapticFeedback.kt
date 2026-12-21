@@ -13,10 +13,6 @@ object HapticFeedback {
     private const val ENABLED_KEY = "enabled"
     private const val STRENGTH_KEY = "strength"
 
-    private const val BASE = "/sys/class/leds/zte_vibrator"
-    private const val DURATION = "$BASE/duration"
-    private const val GAIN = "$BASE/gain"
-    private const val ACTIVATE = "$BASE/activate"
     private const val MINIMUM_PULSE_GAP_MS = 90L
 
     enum class Strength(
@@ -45,7 +41,9 @@ object HapticFeedback {
     }
 
     private val pulseLock = Any()
-    private var lastPulseAtMs = 0L
+    private var lastPulseAtMs = -MINIMUM_PULSE_GAP_MS
+    @Volatile private var lastResult = "not tested"
+    fun status(): String = lastResult
 
     fun read(context: Context): HapticFeedbackConfig {
         val prefs = context.getSharedPreferences(
@@ -128,20 +126,17 @@ object HapticFeedback {
                 return false
             }
 
-            val succeeded = RootShell.exec(
-                "echo ${strength.durationMs} > $DURATION; " +
-                    "echo ${strength.gain} > $GAIN; " +
-                    "echo 1 > $ACTIVATE"
-            )
-
-            if (succeeded) {
-                lastPulseAtMs = SystemClock.elapsedRealtime()
-                android.util.Log.d(
-                    "RedmagicHaptics",
-                    "pulse reason=$reason strength=${strength.key}"
+            val backend = RootShell.execForOutput(
+                HapticPulseCommand.build(
+                    DeviceCompatibility.isStockRedmagicFirmware(),
+                    strength.durationMs, strength.gain
                 )
-            }
-
+            )?.lineSequence()?.map { it.trim() }?.lastOrNull { it == "activate" || it == "activate_aw" }
+            val succeeded = backend != null
+            lastResult = if (succeeded) "$reason: $backend command acknowledged"
+                else "$reason: root or driver command failed (${RootShell.status()})"
+            if (succeeded) lastPulseAtMs = SystemClock.elapsedRealtime()
+            android.util.Log.i("RedmagicHaptics", lastResult)
             return succeeded
         }
     }
