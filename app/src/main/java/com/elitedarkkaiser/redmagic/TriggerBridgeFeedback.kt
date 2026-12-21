@@ -42,21 +42,23 @@ object TriggerBridgeFeedback {
             Thread({
                 val command = "for n in /sys/class/input/event*/device/name; do " +
                     "if [ \"\$(cat \"\$n\")\" = redmagic_trigger_bridge ]; then " +
-                    "e=\${n%/device/name}; exec getevent \"/dev/input/\${e##*/}\"; fi; done"
-                val child = runCatching { ProcessBuilder("su", "-c", command).start() }.getOrNull()
+                    "e=\${n%/device/name}; exec /system/bin/cat \"/dev/input/\${e##*/}\"; fi; done"
+                val child = runCatching {
+                    ProcessBuilder("su", "-c", command)
+                        .redirectError(java.io.File("/dev/null"))
+                        .start()
+                }.getOrNull()
                 main.post {
                     if (generation.get() == token) process = child
-                    else child?.destroy()
+                    else terminate(child)
                 }
                 val decoder = BridgeContactDecoder()
                 runCatching {
-                    child?.inputStream?.bufferedReader()?.useLines { lines ->
-                        lines.forEach { line ->
-                            if (generation.get() != token) {
-                                child?.destroy()
-                                return@forEach
-                            }
-                            decoder.accept(line)?.let { state ->
+                    child?.inputStream?.buffered()?.use { stream ->
+                        val reader = EvdevEventReader(stream)
+                        while (generation.get() == token) {
+                            val event = reader.readEvent() ?: break
+                            decoder.accept(event.type, event.code, Integer.toUnsignedLong(event.value))?.let { state ->
                                 main.post {
                                     if (generation.get() == token && view === glow) {
                                         glow.setPressed(state.first, state.second)
@@ -66,7 +68,7 @@ object TriggerBridgeFeedback {
                         }
                     }
                 }
-                child?.destroy()
+                terminate(child)
                 main.post { if (generation.get() == token) stop() }
             }, "BridgeVisualFeedback").start()
         }
@@ -77,8 +79,14 @@ object TriggerBridgeFeedback {
         main.post { stop() }
     }
 
+    private fun terminate(child: Process?) {
+        if (child == null) return
+        runCatching { child.destroy() }
+        if (child.isAlive) runCatching { child.destroyForcibly() }
+    }
+
     private fun stop() {
-        process?.destroy()
+        terminate(process)
         process = null
         view?.animate()?.cancel()
         view?.let { runCatching { manager?.removeView(it) } }
@@ -136,6 +144,10 @@ internal class BridgeContactDecoder {
         val type = parts[0].toIntOrNull(16) ?: return null
         val code = parts[1].toIntOrNull(16) ?: return null
         val value = parts[2].toLongOrNull(16) ?: return null
+        return accept(type, code, value)
+    }
+
+    fun accept(type: Int, code: Int, value: Long): Pair<Boolean, Boolean>? {
         if (type == 3 && code == 0x2f) slot = value.toInt()
         if (type == 3 && code == 0x39) {
             if (value == 0xffffffffL) ids.remove(slot) else ids[slot] = value

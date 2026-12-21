@@ -18,8 +18,8 @@ android {
         applicationId = "com.elitedarkkaiser.redmagic"
         minSdk = 28
         targetSdk = 35
-        versionCode = 19
-        versionName = "2.8.5"
+        versionCode = 20
+        versionName = "2.8.6"
     }
 
     signingConfigs {

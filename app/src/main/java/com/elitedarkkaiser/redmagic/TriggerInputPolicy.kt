@@ -16,6 +16,16 @@ internal object TriggerInputPolicy {
         }
     }
 
+    /** Equivalent edge filter for the arm64 binary evdev reader (KEY_F7/F8). */
+    fun edge(type: Int, code: Int, value: Int, left: Boolean): Edge? {
+        if (type != 1 || code != (if (left) 65 else 66)) return null
+        return when (value) {
+            1 -> Edge.DOWN
+            0 -> Edge.UP
+            else -> null
+        }
+    }
+
     /** HapticFeedback still honors the user's enable switch and trigger safety gates. */
     fun shouldPulse(stock: Boolean, action: String): Boolean =
         !stock || action != "NONE"

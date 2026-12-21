@@ -13,6 +13,15 @@ class TriggerInputPolicyTest {
         assertNull(TriggerInputPolicy.edge("EV_KEY KEY_F7 REPEAT", true))
     }
 
+    @Test fun binaryEventsMatchExistingCustomRomPolicy() {
+        assertEquals(TriggerInputPolicy.Edge.DOWN, TriggerInputPolicy.edge(1, 65, 1, true))
+        assertEquals(TriggerInputPolicy.Edge.UP, TriggerInputPolicy.edge(1, 66, 0, false))
+        assertNull(TriggerInputPolicy.edge(3, 65, 1, true))
+        assertNull(TriggerInputPolicy.edge(0, 0, 0, true))
+        assertNull(TriggerInputPolicy.edge(1, 66, 1, true))
+        assertNull(TriggerInputPolicy.edge(1, 65, 2, true))
+    }
+
     @Test fun preservesStockShortcutFeedbackAndAllowsStandaloneCustomFeedback() {
         assertFalse(TriggerInputPolicy.shouldPulse(true, "NONE"))
         assertTrue(TriggerInputPolicy.shouldPulse(true, "MEDIA_NEXT"))

@@ -11,6 +11,7 @@ on:
       - test/boot-restoration
       - test/late-root
       - test/boot-recovery-2026
+      - test/evox-12.5-compat
     tags:
       - 'v*'
   pull_request:

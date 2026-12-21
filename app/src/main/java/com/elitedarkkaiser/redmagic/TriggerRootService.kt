@@ -667,36 +667,50 @@ class TriggerRootService : Service() {
                     "startReader device=$device key=$prefKey"
                 )
 
-                val startedProcess = ProcessBuilder(
-                    "su",
-                    "-c",
-                    "exec getevent -l '$device'"
-                )
-                    .redirectErrorStream(true)
-                    .start()
+                val stock = DeviceCompatibility.isStockRedmagicFirmware()
+                // Leave the proven stock TGK shortcut path unchanged. On custom
+                // ROMs, getevent can spin forever on a revoked evdev descriptor.
+                val command = if (stock) "exec getevent -l '$device'"
+                    else "exec /system/bin/cat '$device'"
+                val builder = ProcessBuilder("su", "-c", command)
+                if (stock) builder.redirectErrorStream(true)
+                else builder.redirectError(java.io.File("/dev/null"))
+                val startedProcess = builder.start()
 
                 process = startedProcess
                 readerProcesses[prefKey] = startedProcess
 
-                val stock = DeviceCompatibility.isStockRedmagicFirmware()
-                startedProcess.inputStream.bufferedReader().use { reader ->
-                    while (running) {
-                        val line = reader.readLine() ?: break
+                if (!running) return@Thread
 
-                        android.util.Log.d(
-                            "TRIGGER",
-                            "raw device=$device key=$prefKey line=$line"
-                        )
-
-                        val edge = if (stock) null else TriggerInputPolicy.edge(line, prefKey == "left_trigger")
-                        if (if (stock) isDownLine(line) else edge == TriggerInputPolicy.Edge.DOWN) {
-                            if (prefKey == "left_trigger") {
-                                handleLeftDown(device, line)
-                            } else {
-                                handleRightDown(device, line)
+                if (stock) {
+                    startedProcess.inputStream.bufferedReader().use { reader ->
+                        while (running) {
+                            val line = reader.readLine() ?: break
+                            android.util.Log.d("TRIGGER", "raw device=$device key=$prefKey line=$line")
+                            if (isDownLine(line)) {
+                                if (prefKey == "left_trigger") handleLeftDown(device, line)
+                                else handleRightDown(device, line)
+                            } else if (isUpLine(line)) {
+                                handleUp(prefKey, device, line)
                             }
-                        } else if (if (stock) isUpLine(line) else edge == TriggerInputPolicy.Edge.UP) {
-                            handleUp(prefKey, device, line)
+                        }
+                    }
+                } else {
+                    startedProcess.inputStream.buffered().use { stream ->
+                        val reader = EvdevEventReader(stream)
+                        while (running) {
+                            val event = reader.readEvent() ?: break
+                            if (!running) break
+                            val edge = TriggerInputPolicy.edge(
+                                event.type, event.code, event.value, prefKey == "left_trigger"
+                            ) ?: continue
+                            val line = "type=${event.type} code=${event.code} value=${event.value}"
+                            if (edge == TriggerInputPolicy.Edge.DOWN) {
+                                if (prefKey == "left_trigger") handleLeftDown(device, line)
+                                else handleRightDown(device, line)
+                            } else {
+                                handleUp(prefKey, device, line)
+                            }
                         }
                     }
                 }
@@ -708,6 +722,8 @@ class TriggerRootService : Service() {
                     )
                 }
             } finally {
+                // Device removal must release any held-action repeater.
+                stopRepeater(prefKey)
                 process?.let { activeProcess ->
                     runCatching {
                         activeProcess.destroy()
