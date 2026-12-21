@@ -18,7 +18,7 @@ private const val DEVICE_SCAN_LAST_RUN = "device_scan_last_run"
 private const val DEVICE_SCAN_FINGERPRINT =
     "device_scan_fingerprint"
 private const val DEVICE_SCAN_SCHEMA = "device_scan_schema"
-private const val CURRENT_DEVICE_SCAN_SCHEMA = 3
+private const val CURRENT_DEVICE_SCAN_SCHEMA = 4
 private const val DEVICE_SCAN_STOCK_FIRMWARE =
     "device_scan_stock_firmware"
 private const val DEVICE_SCAN_STOCK_GAME_SUITE =

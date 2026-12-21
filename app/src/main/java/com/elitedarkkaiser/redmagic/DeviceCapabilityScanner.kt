@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 data class DeviceCapabilityReport(
     val model: String,
@@ -90,6 +91,36 @@ object DeviceCapabilityScanner {
         }
     }
 
+    /**
+     * A capability scan must not depend on the hardware writer's queue or
+     * completion journal. This fixed, read-only root probe cannot change
+     * hardware, and never replays a hardware command.
+     */
+    private fun probeCustomPaths(paths: Set<String>): Map<String, Boolean>? {
+        val ordered = paths.toList()
+        val command = "[ \"\$(id -u)\" = 0 ] || exit 1; " +
+            ordered.mapIndexed { index, path ->
+                "[ -e '$path' ] && printf '$index=1\\n' || printf '$index=0\\n'"
+            }.joinToString("; ")
+        return runCatching {
+            val process = ProcessBuilder("su", "-c", command)
+                .redirectErrorStream(true).start()
+            try {
+                if (!process.waitFor(5, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                    null
+                } else {
+                    val result = DeviceCapabilityPolicy.parsePathProbe(
+                        process.inputStream.bufferedReader().use { it.readText() },
+                        ordered.size
+                    )
+                    result?.let { values -> ordered.mapIndexed { i, path -> path to values[i] }.toMap() }
+                }
+            } finally {
+                process.destroy()
+            }
+        }.getOrNull()
+    }
+
     private fun handlesIntent(
         context: Context,
         action: String
@@ -133,7 +164,10 @@ object DeviceCapabilityScanner {
             DeviceCompatibility.Paths.GYRO_Y,
             "/proc/driver/slider"
         )
-        val availablePaths = probePaths(vendorPaths)
+        val stockFirmware = DeviceCompatibility.isStockRedmagicFirmware()
+        val customNx809j = identity.supported && !stockFirmware
+        val customPaths = if (customNx809j) probeCustomPaths(vendorPaths) else null
+        val availablePaths = customPaths ?: probePaths(vendorPaths)
         fun exists(path: String): Boolean {
             return availablePaths[path] == true
         }
@@ -150,13 +184,19 @@ object DeviceCapabilityScanner {
             exists(DeviceCompatibility.Paths.PUMP_FREQ) &&
             exists(DeviceCompatibility.Paths.PUMP_SPEED)
 
-        val ledAvailable =
-            exists(DeviceCompatibility.Paths.LED_EFFECT) &&
+        val ledDetected = exists(DeviceCompatibility.Paths.LED_EFFECT) &&
             exists(DeviceCompatibility.Paths.LED_CFG)
-
-        val triggersAvailable =
-            exists(DeviceCompatibility.Paths.SAR0_MODE) &&
+        val triggersDetected = exists(DeviceCompatibility.Paths.SAR0_MODE) &&
             exists(DeviceCompatibility.Paths.SAR1_MODE)
+        // A failed root query is not proof that these NX809J interfaces are absent.
+        // Keep configuration editable until a verified probe proves absence.
+        // All hardware writes retain their own root/ownership/validation checks.
+        val ledAvailable = DeviceCapabilityPolicy.controlsAvailable(
+            ledDetected, customNx809j, customPaths != null
+        )
+        val triggersAvailable = DeviceCapabilityPolicy.controlsAvailable(
+            triggersDetected, customNx809j, customPaths != null
+        )
 
         /*
          * NX809J exposes Magic Key behavior primarily through
@@ -177,8 +217,6 @@ object DeviceCapabilityScanner {
             sliderPropertyPresent = sliderPropertyPresent
         )
 
-        val stockFirmware =
-            DeviceCompatibility.isStockRedmagicFirmware()
         val gameSpaceInstalled = packageInstalled(
             context,
             "cn.nubia.gamelauncher"
@@ -242,7 +280,8 @@ object DeviceCapabilityScanner {
                 if (fanRpmAvailable) "available" else "missing"
             )
             append("\nPump: ").append(if (pumpAvailable) "available" else "missing")
-            append("\nLED: ").append(if (ledAvailable) "available" else "missing")
+            append("\nLED: ").append(if (ledDetected) "available" else if (ledAvailable) "unverified; controls editable" else "missing")
+            if (customNx809j) append("\nCustom root path probe: ").append(if (customPaths != null) "verified" else "unverified")
             if (identity.supported) {
                 val nodes = output("for n in effect cfg rgb reg fw brightness; do " +
                     "p=/sys/class/leds/aw22xxx_led/\$n; " +
@@ -250,7 +289,7 @@ object DeviceCapabilityScanner {
                     "elif [ -e \"\$p\" ]; then echo \"\$n:present\"; else echo \"\$n:missing\"; fi; done")
                 append("\nAW22xxx root probe: ").append(nodes.replace('\n', ' ').ifBlank { "unavailable" })
             }
-            append("\nTriggers: ").append(if (triggersAvailable) "available" else "missing")
+            append("\nTriggers: ").append(if (triggersDetected) "available" else if (triggersAvailable) "unverified; controls editable" else "missing")
             append("\nSlider: ").append(if (sliderAvailable) "available" else "unknown/missing")
             append("\nStock REDMAGIC firmware: ").append(
                 if (stockFirmware) "confirmed" else "not confirmed"

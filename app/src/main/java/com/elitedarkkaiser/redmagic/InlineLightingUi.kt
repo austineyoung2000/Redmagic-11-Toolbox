@@ -126,6 +126,14 @@ internal object InlineLightingUi {
             effects(logoCard, pair.effect, false) { updatePair(pair.copy(effect = it)) }
             brightness(logoCard, pair.logoBrightness) { updatePair(pair.copy(logoBrightness = it)) }
             logoCard.addView(text("Logo and GAME MODE bar share the same effect."))
+            if (DeviceCompatibility.isSupportedDevice() && !DeviceCompatibility.isStockRedmagicFirmware()) {
+                palette(logoCard, "Apply shared logo + bar preset (full brightness)",
+                    if (pair.logoEnabled && pair.barEnabled && pair.logoBrightness == 255 &&
+                        pair.barBrightness == 255 && pair.barColor == logo.color) logo.color else null) { color ->
+                    updatePair(pair.copy(logoEnabled = true, barEnabled = true,
+                        logoBrightness = 255, barBrightness = 255, barColor = color), color)
+                }
+            }
             val barCard = cards[2]
             heading(barCard, "GAME MODE bar", pair.barEnabled) { updatePair(pair.copy(barEnabled = it)) }
             palette(barCard, "Color", pair.barColor) { updatePair(pair.copy(barColor = it)) }

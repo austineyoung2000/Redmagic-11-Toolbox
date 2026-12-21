@@ -427,7 +427,12 @@ class MainActivity : Activity() {
     }
 
     private fun startCapabilityScan() {
-        DeviceScanActions.runBackgroundScan(this) { capabilities ->
+        DeviceScanActions.runBackgroundScan(
+            this,
+            force = !DeviceCompatibility.isStockRedmagicFirmware() &&
+                ( !deviceCapabilities.ledAvailable || !deviceCapabilities.triggersAvailable ||
+                    deviceScanSummaryStorage(this).contains("Custom root path probe: unverified") )
+        ) { capabilities ->
             deviceCapabilities = capabilities
 
             runOnUiThread {

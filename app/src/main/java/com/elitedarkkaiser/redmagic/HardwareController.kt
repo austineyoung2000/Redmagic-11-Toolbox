@@ -305,13 +305,12 @@ object HardwareController {
             if (LedBrightness.decode(effectName) == null) return LedWriteReceipt.record(false)
             LedBrightness.encode(LedBrightness.level(effectName), normalizedEffect)
         } else normalizedEffect
-        val simpleCustomPreset = !DeviceCompatibility.isStockRedmagicFirmware() &&
-            LedBrightness.level(selection) == 255 && !base.startsWith("split:") &&
-            !selection.startsWith("areas:")
-        val replay = if (simpleCustomPreset) null else LedBrightness.command(name, selection, normalizedColor)
-        if (replay == null && (LedBrightness.level(selection) != 255 || base.startsWith("split:") || effectName.startsWith("areas:"))) return LedWriteReceipt.record(false)
+        val direct = if (!DeviceCompatibility.isStockRedmagicFirmware())
+            LedBrightness.directPresetCommand(name, selection, normalizedColor) else null
+        val replay = if (direct != null) null else LedBrightness.command(name, selection, normalizedColor)
+        if (direct == null && replay == null && (LedBrightness.level(selection) != 255 || base.startsWith("split:") || effectName.startsWith("areas:"))) return LedWriteReceipt.record(false)
         val stock = "echo ${buildUnifiedLedEffectValue(zone, normalizedEffect, normalizedColor)} > $LED_EFFECT; echo 1 > $LED_CFG"
-        val command = (if (zone.enableFanFirst) "echo 1 > $FAN_ENABLE;\n" else "") + (replay ?: stock)
+        val command = (if (zone.enableFanFirst) "echo 1 > $FAN_ENABLE;\n" else "") + (direct ?: replay ?: stock)
         val previous = lastZoneCommands[name]
         val success = execHardwareWrite("led_control", command)
         if (success) lastZoneCommands[name] = command
@@ -359,7 +358,8 @@ object HardwareController {
     ): Boolean {
         val commands = LedBrightness.cycleCommand(effectName, logoColor, shoulderColor, fanColor,
             shoulderBottomColor, logoBrightness, shoulderBrightness, fanBrightness,
-            barColor, barBrightness, logoEnabled, barEnabled) ?: return LedWriteReceipt.record(false)
+            barColor, barBrightness, logoEnabled, barEnabled,
+            directPresets = !DeviceCompatibility.isStockRedmagicFirmware()) ?: return LedWriteReceipt.record(false)
         if (commands.isEmpty()) return true
         val enable = if (shoulderColor != null || fanColor != null) "echo 1 > $FAN_ENABLE &&\n" else ""
         return execHardwareWrite("led_control", enable + commands, rootSession)

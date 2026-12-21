@@ -96,11 +96,31 @@ internal object LedBrightness {
         return if (zone == "fan" && FanLedPalette.isPalette(color)) base == "steady" || "$base:$color" in animatedPalettes
         else "$zone:$base" in single
     }
+    /**
+     * Use the existing packed vendor preset interface only when the selection
+     * is exactly representable at full brightness. Never approximate split
+     * colors, independent logo/bar state, or dimmed selections.
+     */
+    fun directPresetCommand(zone: String, value: String, color: Int): String? {
+        if (!LedProfileValidation.isValid(zone, value, color)) return null
+        val areas = LogoBarSelection.decode(value)
+        if (areas != null && (!areas.logoEnabled || !areas.barEnabled ||
+                areas.logoBrightness != MAX || areas.barBrightness != MAX || areas.barColor != color)) return null
+        if (level(value) != MAX) return null
+        val base = effect(value)
+        val region = when (zone) { "logo" -> "1"; "triggers" -> "2"; "fan" -> "3"; else -> return null }
+        val type = when (base) { "steady" -> "002"; "breathe" -> "003"; "flashing" -> "004"; "blink" -> if (zone == "fan") "006" else return null; "rapid" -> "00a"; else -> return null }
+        val packed = "0x" + region + type + color.toString(16).padStart(3, '0')
+        val effectPath = DeviceCompatibility.Paths.LED_EFFECT
+        val cfgPath = DeviceCompatibility.Paths.LED_CFG
+        return "echo $packed > $effectPath && echo 1 > $cfgPath"
+    }
+
     /** Build one serialized RGB cycle update; only due zones are replayed. */
     fun cycleCommand(effect: String, logoColor: Int?, triggerColor: Int?, fanColor: Int?,
         bottomColor: Int? = null, logoBrightness: Int = 255, triggerBrightness: Int = 255,
         fanBrightness: Int = 255, barColor: Int? = null, barBrightness: Int = logoBrightness,
-        logoEnabled: Boolean = true, barEnabled: Boolean = true): String? {
+        logoEnabled: Boolean = true, barEnabled: Boolean = true, directPresets: Boolean = false): String? {
         val commands = mutableListOf<String>()
         fun add(zone: String, color: Int?, brightness: Int, bottom: Int? = null): Boolean {
             if (color == null) return true
@@ -109,7 +129,9 @@ internal object LedBrightness {
                 barEnabled, barColor, barBrightness).encode()
             else if (bottom != null) ShoulderLedSplit.encode(effect,
                 ShoulderLedSplit.presetRgb(color), ShoulderLedSplit.presetRgb(bottom)) else effect
-            val rendered = command(zone, if (base.startsWith("areas:")) base else encode(brightness, base), color) ?: return false
+            val selection = if (base.startsWith("areas:")) base else encode(brightness, base)
+            val rendered = (if (directPresets) directPresetCommand(zone, selection, color) else null)
+                ?: command(zone, selection, color) ?: return false
             commands.add(rendered)
             return true
         }
