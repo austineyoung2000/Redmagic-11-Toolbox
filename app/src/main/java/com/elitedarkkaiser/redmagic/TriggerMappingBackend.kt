@@ -11,6 +11,7 @@ import android.util.Base64
  */
 object TriggerMappingBackend {
     const val MODULE_BACKEND = "Trigger Bridge module"
+    const val ROM_MAPPER_BACKEND = "ROM trigger_map"
     const val MINIMUM_MODULE_VERSION = "0.3.0"
     private const val MINIMUM_MODULE_VERSION_CODE = 10
 
@@ -65,6 +66,18 @@ object TriggerMappingBackend {
                 success = false, backend = MODULE_BACKEND, state = null,
                 message = "Trigger Bridge not verified: ${RootShell.status()}"
             )
+            // Prefer the ROM's existing merged mapper where it can represent the
+            // exact requested profile. Do not silently substitute its HAL buzz,
+            // hold mapping, or lack of bridge feedback for other behaviors.
+            if (RomTriggerMapper.available() && !RomTriggerMapper.handoffInstalled()) {
+                return NativeTgkApplyResult(
+                    success = false, backend = MODULE_BACKEND, state = null,
+                    message = "Update Trigger Bridge to 0.3.7 for ROM mapper handoff"
+                )
+            }
+            if (RomTriggerMapper.eligible(profile)) {
+                RomTriggerMapper.apply(mapping, displayWidth >= displayHeight)?.let { return it }
+            }
             return TriggerBridgeModule.apply(context, profile)
         }
 
@@ -120,6 +133,9 @@ object TriggerMappingBackend {
         context: Context,
         activeBackend: String? = NativeTgkRuntimeState.activeBackend()
     ): NativeTgkApplyResult {
+        if (!DeviceCompatibility.isStockRedmagicFirmware() && activeBackend == ROM_MAPPER_BACKEND) {
+            return RomTriggerMapper.readState()
+        }
         if (activeBackend == MODULE_BACKEND || !DeviceCompatibility.isStockRedmagicFirmware()) {
             return TriggerBridgeModule.readState()
         }
@@ -440,5 +456,74 @@ private object TriggerBridgeModule {
 
         return centerX.toInt().coerceIn(0, 10_000) to
             centerY.toInt().coerceIn(0, 10_000)
+    }
+}
+
+
+/** Property contract audited against IronShing's NX809J nx809j-evo12 device tree.
+ * Module control owns the undo journal and mutually exclusive hardware handoff.
+ */
+private object RomTriggerMapper {
+    fun available(): Boolean = RootShell.exec(
+        "[ -x /system_ext/bin/trigger_map ] && " +
+            "[ -n \"\$(getprop init.svc.trigger_map)\" ]"
+    )
+
+    fun handoffInstalled(): Boolean = RootShell.exec(
+        "[ -r '${TriggerBridgeModule.MODULE_DIR}/mapper-owner.sh' ]"
+    )
+
+    fun eligible(profile: NativeTgkProfile): Boolean =
+        !profile.hapticsEnabled && !profile.bridgeVisualFeedback &&
+            profile.effectiveLeftBehavior() == NativeTgkTriggerBehavior.LONG_PRESS &&
+            profile.effectiveRightBehavior() == NativeTgkTriggerBehavior.LONG_PRESS
+
+    fun apply(mapping: NativeTgkOrientationMapping, landscape: Boolean): NativeTgkApplyResult? {
+        if (!handoffInstalled()) return null
+        val left = mapping.left ?: return null
+        val right = mapping.right ?: return null
+        if (!left.isValid() || !right.isValid()) return null
+        fun point(rect: NativeTgkRect): Pair<Int, Int> =
+            RomTriggerMapperCoordinates.panelPoint(
+                rect.left.toLong() + rect.right,
+                rect.top.toLong() + rect.bottom,
+                rect.captureWidth, rect.captureHeight, landscape
+            )
+        val (lx, ly) = point(left)
+        val (rx, ry) = point(right)
+        val orientation = if (landscape) "landscape" else "portrait"
+        val output = RootShell.execForOutput(
+            "sh '${TriggerBridgeModule.CONTROL_PATH}' native-on $orientation $lx $ly $rx $ry"
+        )?.trim()
+        return if (output == "native-active") readState().takeIf {
+            it.success && it.state?.mappingEnabled() == true
+        } else null
+    }
+
+    fun readState(): NativeTgkApplyResult {
+        val active = RootShell.execForOutput(
+            "sh '${TriggerBridgeModule.CONTROL_PATH}' native-status"
+        )?.trim() == "native-active"
+        return NativeTgkApplyResult(
+            success = true,
+            backend = TriggerMappingBackend.ROM_MAPPER_BACKEND,
+            state = NativeTgkState(
+                globalEnabled = active, leftEnabled = active,
+                rightEnabled = active, hapticsEnabled = false
+            ),
+            message = if (active) "ROM trigger_map mapping active" else "ROM mapper not ready"
+        )
+    }
+}
+
+internal object RomTriggerMapperCoordinates {
+    // Toolbox stores display-space centers. Upstream stores panel-space
+    // per-mille coordinates for canonical rotations 0 and 90.
+    fun panelPoint(
+        centerX2: Long, centerY2: Long, width: Int, height: Int, landscape: Boolean
+    ): Pair<Int, Int> {
+        val x = (centerX2 * 500L / width).toInt().coerceIn(0, 1000)
+        val y = (centerY2 * 500L / height).toInt().coerceIn(0, 1000)
+        return if (landscape) (1000 - y) to x else x to y
     }
 }
