@@ -12,6 +12,7 @@ on:
       - test/late-root
       - test/boot-recovery-2026
       - test/evox-12.5-compat
+      - experimental/nx809j-rom-settings-entry
     tags:
       - 'v*'
   pull_request:
@@ -74,11 +75,20 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest assembleRelease
 
+      - name: Verify signed release APK
+        shell: bash
+        run: |
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          [[ ${#apks[@]} -eq 1 ]]
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "${apks[0]}"
+
       - name: Upload signed release APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: redmagic-signed-release-apk
           path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
 
       - name: Create GitHub Release from tag
         if: startsWith(github.ref, 'refs/tags/v')
