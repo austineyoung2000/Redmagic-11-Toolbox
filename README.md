@@ -24,6 +24,12 @@ Redmagic 11 Toolbox combines cooling, liquid-pump, lighting, native shoulder-tri
 | --- | --- | --- |
 | ![Dashboard](docs/screenshots/dashboard.jpg) | ![Lighting](docs/screenshots/lighting.jpg) | ![Gaming](docs/screenshots/gaming.jpg) |
 
+## Experimental branch: trigger backend preference
+
+This branch adds the custom-ROM global and per-game trigger backend selector.
+See [usage and device validation](docs/TRIGGER_BACKEND_EXPERIMENT.md). The
+published 2.8.6 release and stock TGK default are unchanged.
+
 ## What's new in 2.8.6
 
 Custom-ROM compatibility for the RedMagic 11 Pro / NX809J, with the stock REDMAGIC OS hardware and native TGK paths retained. Evolution X 12.5 and Resurrected Remix (Android 17) are now confirmed by the project maintainer to work with Toolbox and its companion Trigger Bridge.

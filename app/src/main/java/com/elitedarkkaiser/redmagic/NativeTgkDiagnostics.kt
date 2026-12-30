@@ -196,6 +196,12 @@ object NativeTgkDiagnostics {
             appendLine()
 
             appendLine("LIVE BACKEND STATE")
+            appendLine("Backend preference: " + if (DeviceCompatibility.isStockRedmagicFirmware()) {
+                "Stock native TGK first"
+            } else {
+                expectedPackage?.let { TriggerBackendPreferences.effective(context, it).label }
+                    ?: TriggerBackendPreferences.global(context).label
+            })
             appendLine("Read succeeded: ${liveResult.success}")
             appendLine("Backend: ${liveResult.backend ?: "Unavailable"}")
             appendLine(

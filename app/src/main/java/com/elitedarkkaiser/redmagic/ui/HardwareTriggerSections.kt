@@ -13,6 +13,9 @@ import com.elitedarkkaiser.redmagic.readTriggerSafetyConfig
 import com.elitedarkkaiser.redmagic.saveTriggerSafetyConfig
 import com.elitedarkkaiser.redmagic.NativeTgkCoordinator
 import com.elitedarkkaiser.redmagic.NativeTgkDiagnostics
+import com.elitedarkkaiser.redmagic.DeviceCompatibility
+import com.elitedarkkaiser.redmagic.TriggerBackendPreference
+import com.elitedarkkaiser.redmagic.TriggerBackendPreferences
 import com.elitedarkkaiser.redmagic.ui.components.SelectionControlStyle
 
 internal object HardwareTriggerSections {
@@ -23,6 +26,7 @@ internal object HardwareTriggerSections {
         return listOf(
             createHero(activity, deps),
             createTriggerControls(activity, deps),
+            createBackendCard(activity, deps),
             createQuickActions(activity, deps),
             createSafetyCard(activity, deps),
             createDiagnostics(activity, deps)
@@ -151,6 +155,37 @@ internal object HardwareTriggerSections {
             CapabilityUi.disableInteractions(card)
         }
 
+        return card
+    }
+
+    private fun createBackendCard(activity: Activity, deps: HardwareTabDeps): LinearLayout {
+        val card = deps.sectionPanel()
+        fun render() {
+            card.removeAllViews()
+            card.addView(deps.sectionHeader("⌥", "GAME TRIGGER BACKEND"))
+            if (DeviceCompatibility.isStockRedmagicFirmware()) {
+                card.addView(deps.bodyText("Stock firmware uses native REDMAGIC TGK first. Existing automatic fallback is unchanged."))
+                return
+            }
+            card.addView(deps.bodyText("Default for all games. Override per game in the Game Space trigger panel. Saved touch targets work with either compatible backend."))
+            val selected = TriggerBackendPreferences.global(activity)
+            TriggerBackendPreference.entries.forEach { choice ->
+                val button = deps.actionButton(choice.label, false) {
+                    TriggerBackendPreferences.setGlobal(activity, choice)
+                    render()
+                }
+                button.isAllCaps = false
+                SelectionControlStyle.apply(button, selected == choice)
+                card.addView(button)
+            }
+            card.addView(deps.bodyText(
+                "Automatic / Trigger Bridge prefer the companion module. ROM mapper prefers " +
+                    "RedMagic Control's native mapper for hold-only profiles without haptics or " +
+                    "bridge feedback. Safe fallback is automatic; Trigger Bridge 0.3.7+ is " +
+                    "required for coordinated handoff."
+            ))
+        }
+        render()
         return card
     }
 

@@ -157,6 +157,12 @@ class GameplayRuntimeService : Service() {
 
     @Volatile
     private var lastForegroundPackage: String? = null
+    // Main-thread snapshot of the preference queued for the current game.
+    private var lastNativeBackendPreference: TriggerBackendPreference? = null
+
+    private fun nativePreferenceChanged(packageName: String): Boolean =
+        !DeviceCompatibility.isStockRedmagicFirmware() &&
+            lastNativeBackendPreference != TriggerBackendPreferences.effective(this, packageName)
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(
@@ -249,7 +255,7 @@ class GameplayRuntimeService : Service() {
                         overlayNeedsRecovery(
                             packageName,
                             orientation
-                        )
+                        ) || nativePreferenceChanged(packageName)
                     )
         val nativeHealthCheckDue =
             !NativeTgkEditorRuntime.isEditing() &&
@@ -563,7 +569,9 @@ class GameplayRuntimeService : Service() {
                 orientation
             )
         ) {
-            if (
+            if (nativePreferenceChanged(packageName)) {
+                scheduleNativeTgkApply(packageName, orientation, "trigger backend preference changed")
+            } else if (
                 overlayNeedsRecovery(
                     packageName,
                     orientation
@@ -600,6 +608,7 @@ class GameplayRuntimeService : Service() {
         orientation: NativeTgkOrientation,
         reason: String
     ) {
+        lastNativeBackendPreference = TriggerBackendPreferences.effective(this, packageName)
         NativeTgkRuntimeState.markActive(
             packageName,
             orientation
@@ -687,6 +696,7 @@ class GameplayRuntimeService : Service() {
     }
 
     private fun deactivateNativeTgk(reason: String) {
+        lastNativeBackendPreference = null
         NativeTgkRuntimeState.clear()
         NativeTgkGameplayOverlay.hide()
         TriggerBridgeFeedback.hide()

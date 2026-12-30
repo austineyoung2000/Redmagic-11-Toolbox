@@ -427,6 +427,8 @@ internal class GameplaySpaceOverlay(
             "R  ${behaviorLabel(profile.effectiveRightBehavior(), profile.effectiveRightRapidFireCount())}",
             "LAYOUT  ${orientationLabel().uppercase()}",
             state
+        ) + if (DeviceCompatibility.isStockRedmagicFirmware()) emptyList() else listOf(
+            "PREFERENCE  ${TriggerBackendPreferences.effective(context, profile.packageName).label}"
         )
     }
 
@@ -434,7 +436,19 @@ internal class GameplaySpaceOverlay(
         val status = statusCard(triggerStatusLines())
         triggerStatusView = status
         mainHandler.postDelayed(triggerStatusRefresh, 500L)
-        renderDashboard(content, status, listOf(
+        val backendActions = if (DeviceCompatibility.isStockRedmagicFirmware()) emptyList() else {
+            val options: List<TriggerBackendPreference?> = listOf(null) + TriggerBackendPreference.entries
+            val selected = TriggerBackendPreferences.gameOverride(context, profile.packageName)
+            val next = options[(options.indexOf(selected) + 1) % options.size]
+            listOf(actionRow(
+                "BACKEND: ${selected?.label ?: "Use global default"}",
+                "Tap to select ${next?.label ?: "global default"} for this game"
+            ) {
+                TriggerBackendPreferences.setGameOverride(context, profile.packageName, next)
+                renderCurrentPage()
+            })
+        }
+        renderDashboard(content, status, backendActions + listOf(
             actionRow(
                 "EDIT L/R TARGETS",
                 "Move targets and change trigger behavior"

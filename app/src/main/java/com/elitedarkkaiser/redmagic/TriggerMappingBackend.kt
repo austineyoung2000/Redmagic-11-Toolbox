@@ -4,10 +4,9 @@ import android.content.Context
 import android.util.Base64
 
 /**
- * Selects the stock TGK implementation when it is available and falls back to
- * the optional root module on compatible custom ROMs. Both implementations are
- * explicitly disabled during transitions so they can never own the shoulder
- * triggers at the same time.
+ * Keeps the stock TGK path unchanged. On custom ROMs, chooses between the
+ * companion and the supported ROM mapper using the companion's existing
+ * ownership handoff protocol.
  */
 object TriggerMappingBackend {
     const val MODULE_BACKEND = "Trigger Bridge module"
@@ -42,7 +41,7 @@ object TriggerMappingBackend {
                 "[ -r '${TriggerBridgeModule.CONTROL_PATH}' ] && " +
                 "[ -x '${TriggerBridgeModule.DAEMON_PATH}' ] && " +
                 "grep -qx 'id=redmagic_trigger_bridge' " +
-                "\"\$prop\" && " +
+                "\"\$prop\" || exit 1; " +
                 "version_code=\$(sed -n " +
                 "'s/^versionCode=//p' \"\$prop\" | head -n 1); " +
                 "case \"\$version_code\" in " +
@@ -60,25 +59,7 @@ object TriggerMappingBackend {
         displayHeight: Int
     ): NativeTgkApplyResult {
         if (!DeviceCompatibility.isStockRedmagicFirmware()) {
-            // Never fall through to stock-only Binder transactions just because
-            // a custom ROM's root probe temporarily failed.
-            if (!moduleInstalled()) return NativeTgkApplyResult(
-                success = false, backend = MODULE_BACKEND, state = null,
-                message = "Trigger Bridge not verified: ${RootShell.status()}"
-            )
-            // Prefer the ROM's existing merged mapper where it can represent the
-            // exact requested profile. Do not silently substitute its HAL buzz,
-            // hold mapping, or lack of bridge feedback for other behaviors.
-            if (RomTriggerMapper.available() && !RomTriggerMapper.handoffInstalled()) {
-                return NativeTgkApplyResult(
-                    success = false, backend = MODULE_BACKEND, state = null,
-                    message = "Update Trigger Bridge to 0.3.7 for ROM mapper handoff"
-                )
-            }
-            if (RomTriggerMapper.eligible(profile)) {
-                RomTriggerMapper.apply(mapping, displayWidth >= displayHeight)?.let { return it }
-            }
-            return TriggerBridgeModule.apply(context, profile)
+            return applyCustomRom(context, profile, mapping, displayWidth >= displayHeight)
         }
 
         val forceModule = forceModuleForTesting()
@@ -129,6 +110,87 @@ object TriggerMappingBackend {
         return TriggerBridgeModule.apply(context, profile)
     }
 
+    /**
+     * Only the companion's established ownership API may switch the ROM mapper.
+     * No direct service/property writes are introduced by this preference.
+     */
+    private fun applyCustomRom(
+        context: Context,
+        profile: NativeTgkProfile,
+        mapping: NativeTgkOrientationMapping,
+        landscape: Boolean
+    ): NativeTgkApplyResult {
+        val preference = TriggerBackendPreferences.effective(context, profile.packageName)
+        val mapper = RomTriggerMapper.probe()
+            ?: return customFailure("Cannot verify ROM mapper state: ${RootShell.status()}")
+        val moduleAvailable = moduleInstalled() && TriggerBridgeModule.enabled()
+        val handoffAvailable = RomTriggerMapper.handoffInstalled()
+        if (mapper == "unsupported") {
+            return customFailure("ROM mapper contract not verified; leaving RedMagic Control untouched")
+        }
+        if (mapper != "absent" && !handoffAvailable) {
+            return customFailure(
+                "Trigger Bridge 0.3.7 or newer is required for safe ROM mapper handoff. " +
+                    "RedMagic Control retains its own mapper settings."
+            )
+        }
+
+        val candidates = CustomTriggerBackendPolicy.candidates(
+            preference,
+            bridgeAvailable = moduleAvailable,
+            nativeAvailable = mapper == "available" && handoffAvailable &&
+                RomTriggerMapper.eligible(profile)
+        )
+        if (candidates.isEmpty()) {
+            return customFailure(
+                "No compatible Toolbox backend. Install/enable Trigger Bridge, or use " +
+                    "RedMagic Control independently. ROM mapping requires hold-only targets " +
+                    "with haptics and bridge feedback disabled."
+            )
+        }
+
+        val run = CustomTriggerBackendPolicy.activate(
+            candidates,
+            attempt = { candidate ->
+                val result = when (candidate) {
+                    CustomTriggerBackend.BRIDGE -> {
+                        val applied = TriggerBridgeModule.apply(context, profile)
+                        if (applied.success && mapper != "absent" && !RomTriggerMapper.releasedForBridge()) {
+                            customFailure("Bridge started but native mapper release could not be verified")
+                        } else applied
+                    }
+                    CustomTriggerBackend.ROM -> {
+                        // Release only a bridge lease, not an active native lease.
+                        if (!TriggerBridgeModule.releaseForNative()) {
+                            return@activate CustomBackendAttempt.Blocked(
+                                "Bridge release not verified; ROM handoff cancelled"
+                            )
+                        }
+                        RomTriggerMapper.apply(mapping, landscape)
+                    }
+                }
+                if (result?.success == true) CustomBackendAttempt.Active(result)
+                else CustomBackendAttempt.Failed(result?.message ?: "ROM mapper not ready")
+            },
+            // A failed activation may have partially acquired inputs. The
+            // companion must confirm off and virtual input removal first.
+            cleanup = { TriggerBridgeModule.disableIfInstalled()?.success == true }
+        )
+        val result = run.result ?: return customFailure(run.failures.joinToString("; "))
+        val preferred = if (preference == TriggerBackendPreference.ROM) CustomTriggerBackend.ROM
+            else CustomTriggerBackend.BRIDGE
+        val fallback = run.backend != preferred || run.failures.isNotEmpty()
+        return if (fallback) result.copy(
+            message = "${result.message}; fallback for ${preference.label}" +
+                if (run.failures.isEmpty()) " (preferred backend unavailable or incompatible)"
+                else ": ${run.failures.joinToString("; ")}"
+        ) else result
+    }
+
+    private fun customFailure(message: String) = NativeTgkApplyResult(
+        success = false, backend = null, state = null, message = message
+    )
+
     fun readState(
         context: Context,
         activeBackend: String? = NativeTgkRuntimeState.activeBackend()
@@ -137,7 +199,16 @@ object TriggerMappingBackend {
             return RomTriggerMapper.readState()
         }
         if (activeBackend == MODULE_BACKEND || !DeviceCompatibility.isStockRedmagicFirmware()) {
-            return TriggerBridgeModule.readState()
+            val bridge = TriggerBridgeModule.readState()
+            if (!DeviceCompatibility.isStockRedmagicFirmware() && activeBackend == MODULE_BACKEND &&
+                bridge.success && bridge.state?.mappingEnabled() == true) {
+                val mapper = RomTriggerMapper.probe()
+                if (mapper == null || mapper == "unsupported" ||
+                    (mapper != "absent" && !RomTriggerMapper.releasedForBridge())) {
+                    return customFailure("Bridge ownership could not be verified; reconcile required")
+                }
+            }
+            return bridge
         }
 
         val native = NativeTgkBridge.readState(context)
@@ -203,6 +274,20 @@ private object TriggerBridgeModule {
                 "grep -qx 'id=redmagic_trigger_bridge' " +
                 "'$MODULE_PROP_PATH'"
         )
+    }
+
+    fun enabled(): Boolean = RootShell.exec(
+        "[ ! -e '$MODULE_DIR/disable' ] && [ ! -e '$MODULE_DIR/remove' ]"
+    )
+
+    fun releaseForNative(): Boolean {
+        val idle = RootShell.exec(
+            "[ \"\$(sh '$CONTROL_PATH' status 2>/dev/null)\" = inactive ] && " +
+                "[ ! -e '$STATE_DIR/rom-mapper-stopped' ] && " +
+                "for n in /sys/class/input/event*/device/name; do " +
+                "[ \"\$(cat \"\$n\" 2>/dev/null)\" != redmagic_trigger_bridge ] || exit 1; done"
+        )
+        return idle || disableIfInstalled()?.success == true
     }
 
     fun apply(
@@ -464,13 +549,34 @@ private object TriggerBridgeModule {
  * Module control owns the undo journal and mutually exclusive hardware handoff.
  */
 private object RomTriggerMapper {
-    fun available(): Boolean = RootShell.exec(
-        "[ -x /system_ext/bin/trigger_map ] && " +
-            "[ -n \"\$(getprop init.svc.trigger_map)\" ]"
+    // Distinguish a missing mapper from a failed root probe. A service
+    // installed but not yet started still needs the handoff-capable module.
+    fun probe(): String? = RootShell.execForOutput(
+        "if [ ! -x /system_ext/bin/trigger_map ]; then printf absent; " +
+            "elif [ \"\$(getprop ro.product.device)\" != NX809J ] || " +
+            "! grep -Eq '^[[:space:]]*service[[:space:]]+trigger_map[[:space:]]+/system_ext/bin/trigger_map([[:space:]]|$)' " +
+            "/system_ext/etc/init/trigger_map.rc; then printf unsupported; " +
+            "else case \"\$(getprop ro.build.fingerprint | tr A-Z a-z)\" in " +
+            "redmagic/nx809j*) printf unsupported ;; *) " +
+            "case \"\$(getprop ro.build.display.id | tr A-Z a-z)\" in " +
+            "redmagicos*) printf unsupported ;; *) " +
+            "if [ -n \"\$(getprop init.svc.trigger_map)\" ]; then printf available; " +
+            "else printf present; fi ;; esac ;; esac; fi"
+    )?.trim()?.takeIf { it in setOf("available", "present", "absent", "unsupported") }
+
+    fun releasedForBridge(): Boolean = RootShell.exec(
+        "case \"\$(getprop init.svc.trigger_map)\" in stopped|'') exit 0 ;; *) exit 1 ;; esac"
     )
 
     fun handoffInstalled(): Boolean = RootShell.exec(
-        "[ -r '${TriggerBridgeModule.MODULE_DIR}/mapper-owner.sh' ]"
+        "[ -r '${TriggerBridgeModule.CONTROL_PATH}' ] && " +
+            "[ -r '${TriggerBridgeModule.MODULE_DIR}/mapper-owner.sh' ] && " +
+            "[ ! -e '${TriggerBridgeModule.MODULE_DIR}/disable' ] && " +
+            "[ ! -e '${TriggerBridgeModule.MODULE_DIR}/remove' ] && " +
+            "grep -qx 'id=redmagic_trigger_bridge' '${TriggerBridgeModule.MODULE_PROP_PATH}' || exit 1; " +
+            "version_code=\$(sed -n 's/^versionCode=//p' '${TriggerBridgeModule.MODULE_PROP_PATH}' | head -n 1); " +
+            "case \"\$version_code\" in ''|*[!0-9]*) exit 1 ;; esac; " +
+            "[ \"\$version_code\" -ge 19 ]"
     )
 
     fun eligible(profile: NativeTgkProfile): Boolean =

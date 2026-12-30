@@ -12,6 +12,7 @@ on:
       - test/late-root
       - test/boot-recovery-2026
       - test/evox-12.5-compat
+      - test/trigger-backend-switch
     tags:
       - 'v*'
   pull_request:
