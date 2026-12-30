@@ -269,6 +269,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        RomSettingsLauncherIntegration.reconcile(this)
         GameModeActions.toolboxResumed(this)
         if (uiLaunched) HardwareServiceActions.ensureLightingServices(this)
 
